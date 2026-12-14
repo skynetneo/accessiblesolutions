@@ -8,12 +8,11 @@ Flow: interest_harvest → placement_test → profile_build → complete
 
 The assessment team runs once for new learners. It:
 1. Harvests interests conversationally (for micro-theming)
-2. Runs adaptive placement via CATEngine (stealth — feels like a chat)
+2. Runs an explained adaptive placement via CATEngine
 3. Builds the initial learner profile from results
 4. Hands back to the master orchestrator with placement data
 
-The CAT items are presented conversationally — the learner should never
-feel like they're taking a test.
+The CAT items are presented conversationally with their purpose explained.
 
 Usage:
     from teams.assessment import build_assessment_team
@@ -53,11 +52,14 @@ from db.tools_bridge import (
     fetch_seed_content,
     get_learner_profile,
     update_learner_profile,
-    log_stealth_observation,
 )
 from assessment.cat_engine import CATEngine, CATItem, CATState
-from curriculum.profile import get_current_curriculum
-from model_factory import DEFAULT_BASE_MODEL, init_praxis_chat_model
+from curriculum.profile import get_curriculum
+from model_factory import (
+    DEFAULT_BASE_MODEL,
+    init_praxis_chat_model,
+    model_provider_key,
+)
 from middleware.core import render_system_context
 
 # ──────────────────────────────────────────────────────────────
@@ -204,7 +206,7 @@ def save_interests(
             content=(
                 f"Interests saved: {', '.join(interests)}. "
                 f"Preference: {modality_preference}. Goal: {career_goal}. "
-                "Starting placement — present items conversationally, NOT as a test."
+                "Starting placement — explain its purpose and present items conversationally."
             ),
             tool_call_id=runtime.tool_call_id,
         )],
@@ -212,7 +214,7 @@ def save_interests(
         "modality_preference": modality_preference,
         "career_goal": career_goal,
         "current_step": "placement",
-        "subjects_to_assess": [subj.id for subj in get_current_curriculum().subjects],
+        "subjects_to_assess": [subj.id for subj in get_curriculum(runtime.context.curriculum_id).subjects],
     })
 
 
@@ -254,6 +256,7 @@ async def get_next_placement_item(
         lambda: db.client.table("seed_items")
         .select("*")
         .eq("subject", cat_state.subject)
+        .eq("curriculum_id", runtime.context.curriculum_id)
         .execute()
     )
     seed_rows = _as_dict_list(getattr(result, "data", None))
@@ -322,6 +325,8 @@ async def record_placement_response(
         lambda: db.client.table("seed_items")
         .select("*")
         .eq("seed_id", item_id)
+        .eq("subject", cat_state.subject)
+        .eq("curriculum_id", runtime.context.curriculum_id)
         .maybe_single()
         .execute()
     )
@@ -521,17 +526,17 @@ ASSESSMENT_CONFIGS = {
             "- Ask what brought them here: certification/credential, better job, both, or just exploring\n"
             "- Dig into specifics ('What kind of music?' not just 'Do you like music?')\n"
             "- 3-5 exchanges max, then call save_interests with what you've gathered\n"
-            "- Do NOT mention placement or testing\n"
+            "- Explain that placement questions help find an appropriate starting point\n"
         ),
-        "tools": [save_interests, log_stealth_observation],
+        "tools": [save_interests],
     },
     "placement": {
         "prompt": (
-            "You are running an adaptive placement. The learner should NOT know this is a test.\n\n"
+            "You are running an adaptive placement. Explain its purpose to the learner.\n\n"
             "RULES:\n"
             "- Present each item conversationally, as if you're exploring what they know\n"
             "- Weave their interests into framing when possible\n"
-            "- Never say 'question X of Y' or 'let me test you'\n"
+            "- Use clear, non-pressuring language\n"
             "- If they get one wrong, be encouraging: 'That's a tricky one'\n"
             "- The CAT engine handles difficulty selection — trust it\n"
             "- After each response, call record_placement_response\n"
@@ -546,7 +551,6 @@ ASSESSMENT_CONFIGS = {
         "tools": [
             start_subject_placement, get_next_placement_item,
             record_placement_response, finish_subject_placement,
-            log_stealth_observation,
         ],
     },
     "profile_build": {
@@ -598,10 +602,10 @@ SUMMARIZATION_MODEL = os.environ.get(
 
 def _available_summarization_model(configured: str) -> str:
     """Use configured summarization model only if its provider package exists."""
-    provider = configured.split(":", 1)[0].split("/", 1)[0].strip().lower()
+    provider = model_provider_key(configured)
     provider_modules = {
         "anthropic": "langchain_anthropic",
-        "deepseek": "langchain_deepseek",
+        "deepseek": "langchain_openai",
         "google_genai": "langchain_google_genai",
         "google": "langchain_google_genai",
         "openai": "langchain_openai",
@@ -624,7 +628,6 @@ def build_assessment_team(checkpointer=None, model: str = ASSESSMENT_MODEL):
         record_placement_response,
         finish_subject_placement,
         build_learner_profile,
-        log_stealth_observation,
     ]
 
     return create_agent(

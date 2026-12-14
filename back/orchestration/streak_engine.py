@@ -6,7 +6,7 @@ Streak tracking with shields and recovery.
 Unlike the Duolingo cliff-edge streak, this system:
   - Auto-activates a shield on the first missed day (no manual action)
   - Allows recovery within a configurable window (default 48h)
-  - Earns shields by doing extra sessions (banking momentum)
+  - Preserves earned shields
   - Never guilt-trips. Messaging is always forward-looking.
   - Tracks "longest streak" separately so progress is never truly lost.
 
@@ -96,10 +96,6 @@ MILESTONES = [
     (60,  4, 2, "streak_60",  "60 days. That's real dedication."),
     (100, 5, 3, "streak_100", "100-day streak. Extraordinary commitment."),
 ]
-
-# Shield earning: every N sessions beyond the daily minimum, earn a shield
-SHIELD_EARN_SESSIONS = 3  # 3 extra sessions = 1 shield banked
-
 
 # ──────────────────────────────────────────────────────────────
 # Engine
@@ -207,12 +203,7 @@ class StreakEngine:
         today = _today_str()
 
         if state.last_session_date == today:
-            # Already counted today — check for shield earning from extra sessions
-            extra = await self._count_sessions_today(learner_id)
-            if extra > 0 and extra % SHIELD_EARN_SESSIONS == 0:
-                if state.shields_available < state.max_shields:
-                    state.shields_available += 1
-                    state.milestone_message = "Bonus session! You earned a Streak Shield."
+            # Bonus shields require a reliable session count, not behavioral observations.
             state.status = StreakStatus.ACTIVE
             await self._persist(learner_id, state)
             return state
@@ -309,20 +300,6 @@ class StreakEngine:
             .eq("learner_id", learner_id)
             .execute()
         )
-
-    async def _count_sessions_today(self, learner_id: str) -> int:
-        """Count sessions completed today (for shield earning)."""
-        today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0).isoformat()
-        result = await asyncio.to_thread(
-            lambda: db.client.table("stealth_observations")
-            .select("id", count="exact")
-            .eq("learner_id", learner_id)
-            .eq("observation_type", "session_fatigue")  # one per session end
-            .gte("created_at", today_start)
-            .execute()
-        )
-        return result.count or 0
-
 
 # ── Utilities ─────────────────────────────────────────────────
 

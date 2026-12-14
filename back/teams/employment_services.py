@@ -37,7 +37,7 @@ from langgraph.types import Command
 
 from deepagents import create_deep_agent
 from db.client import db
-from db.tools_bridge import LearnerContext, log_stealth_observation
+from db.tools_bridge import LearnerContext
 from model_factory import DEFAULT_BASE_MODEL, init_praxis_chat_model
 from middleware.core import MicroThemingMiddleware
 
@@ -609,7 +609,7 @@ interview_subagent = {
         "LEVELS: 1=friendly+coaching → 5=full mock with pressure\n"
     ),
     "model": INTERVIEW_MODEL,
-    "tools": [get_work_profile, get_competency_data, log_stealth_observation],
+    "tools": [get_work_profile, get_competency_data],
 }
 
 job_researcher_subagent = {

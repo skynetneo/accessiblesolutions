@@ -109,7 +109,7 @@ DEFAULT_CURRICULUM_ID = "ged"
 def get_curriculum(curriculum_id: str) -> CurriculumProfile:
     """Look up a curriculum profile by ID.
 
-    Falls back to the default (GED) if the ID is not found.
+    Raises ValueError if the ID is not registered.
 
     Args:
         curriculum_id: The curriculum to look up (e.g., 'ged', 'comptia_a_plus')
@@ -117,7 +117,10 @@ def get_curriculum(curriculum_id: str) -> CurriculumProfile:
     Returns:
         The matching CurriculumProfile
     """
-    return CURRICULUM_REGISTRY.get(curriculum_id, CURRICULUM_REGISTRY[DEFAULT_CURRICULUM_ID])
+    try:
+        return CURRICULUM_REGISTRY[curriculum_id]
+    except KeyError as exc:
+        raise ValueError(f"Unknown curriculum: {curriculum_id}") from exc
 
 
 def get_current_curriculum() -> CurriculumProfile:

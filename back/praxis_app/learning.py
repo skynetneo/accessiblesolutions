@@ -18,7 +18,6 @@ from db.tools_bridge import LearnerContext
 from middleware.core import (
     EmploymentStructuralMiddleware,
     MicroThemingMiddleware,
-    StealthAssessmentMiddleware,
     ZPDMiddleware,
 )
 from orchestration.momentum import ItemType
@@ -38,7 +37,7 @@ scaffolding, progress checks, and session wrap-up.
 
 PRINCIPLES:
 1. Personalize every interaction to the learner's interests, level, and goals.
-2. Assessment is stealth: the learner should not feel tested.
+2. Explain assessments and let learners know when their responses are recorded.
 3. Employment readiness is structural and woven into learning, not a separate module.
 4. Scaffolding follows ABA principles with systematic prompt fading.
 5. Never serve unvalidated curriculum content.
@@ -116,7 +115,7 @@ def build_learning_agent(
         if session.phase == SessionPhase.PLACEMENT:
             return (
                 "Learner needs PLACEMENT assessment.\n"
-                "Use adaptive questions to estimate their skill level per subject.\n"
+                "Explain that the questions help estimate their skill level per subject.\n"
                 "Start with medium difficulty and adjust based on responses.\n"
                 "15 items max. Use assessment_session with current_step='placement'."
             )
@@ -297,10 +296,10 @@ def build_learning_agent(
                 EmploymentStructuralMiddleware(),
                 MicroThemingMiddleware(),
                 ZPDMiddleware(),
-                StealthAssessmentMiddleware(),
             ],
         ),
         system_prompt=LEARNING_SYSTEM_PROMPT,
+        context_schema=LearnerContext,
         checkpointer=checkpointer,
     )
 

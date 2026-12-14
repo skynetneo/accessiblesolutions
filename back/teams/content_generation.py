@@ -14,7 +14,7 @@ a validated, themed, employment-integrated learning item. It:
 2. Checks the content cache for a pre-generated match
 3. If miss: generates a themed variant using glm-5 (cheapest SOTA)
 4. Validates via cross-provider (gemini-3.1-pro)
-5. On fail: regeneration loop (max 3 attempts, then fallback to seed)
+5. On fail: regeneration loop (max 3 attempts; no unvalidated fallback)
 6. Caches the validated item
 7. Returns the item to the coaching team
 
@@ -34,6 +34,7 @@ Usage:
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 from typing import Callable
 from typing import Any, cast
@@ -111,16 +112,21 @@ def lookup_seed(
         .select("*") \
         .eq("skill_id", skill_id) \
         .eq("chain_step", chain_step) \
-        .maybe_single() \
+        .eq("curriculum_id", runtime.context.curriculum_id) \
+        .order("seed_id") \
+        .limit(1) \
         .execute()
 
-    seed = cast(dict[str, Any] | None, result.data if result else None)
+    seed = cast(dict[str, Any] | None, result.data[0] if result and result.data else None)
     if not seed:
         return Command(update={
             "messages": [ToolMessage(
                 content=f"No seed found for {skill_id} step {chain_step}. Cannot generate.",
                 tool_call_id=runtime.tool_call_id,
             )],
+            "current_seed": {},
+            "generated_item": {},
+            "validation_result": {},
         })
 
     return Command(update={
@@ -129,6 +135,8 @@ def lookup_seed(
             tool_call_id=runtime.tool_call_id,
         )],
         "current_seed": seed,
+        "generated_item": {},
+        "validation_result": {},
     })
 
 
@@ -148,27 +156,32 @@ def check_cache(
         chain_step: Chain step to check
     """
     learner_id = runtime.context.learner_id
+    seed = runtime.state.get("current_seed")
+    if not seed or seed.get("skill_id") != skill_id or seed.get("chain_step") != chain_step:
+        raise ValueError("Load a matching seed before checking the content cache")
+    key = _content_cache_key(learner_id, runtime.context.curriculum_id, seed)
     result = db.client.table("content_cache") \
-        .select("*") \
-        .eq("skill_id", skill_id) \
-        .eq("chain_step", chain_step) \
-        .eq("learner_id", learner_id) \
-        .eq("validated", True) \
+        .select("content") \
+        .eq("key", key) \
         .maybe_single() \
         .execute()
 
-    if result and result.data:
-        seed = runtime.state.get("current_seed")
+    cached_row = result.data if result else None
+    cached_content = cached_row.get("content") if isinstance(cached_row, dict) else None
+    if isinstance(cached_content, dict) and cached_content:
         cached_item = {
             **(seed if isinstance(seed, dict) else {}),
-            **(result.data if isinstance(result.data, dict) else {}),
+            **cached_content,
         }
         return Command(update={
             "messages": [ToolMessage(
-                content="CACHE_HIT: cached item loaded. Call deliver_item.",
+                content="CACHE_HIT: cached item loaded. Call validate_item before delivery.",
                 tool_call_id=runtime.tool_call_id,
             )],
+            "generated_item": {},
+            "validation_result": {},
             "generated_item": cached_item,
+            "validation_result": {},
         })
 
     return Command(update={
@@ -277,6 +290,7 @@ def generate_themed_item(
         )],
         "generated_item": generated,
         "learner_profile": profile,
+        "validation_result": {},
     })
 
 
@@ -287,16 +301,16 @@ async def validate_item(
     """Validate the generated item using cross-provider validation.
 
     If validation fails, enters the regeneration loop (max 3 attempts).
-    If all attempts fail, falls back to the original seed.
+    If all attempts fail, no item is released.
     """
     generated = runtime.state.get("generated_item", {})
     seed = runtime.state.get("current_seed", {})
     profile = runtime.state.get("learner_profile", {})
 
-    if not generated:
+    if not generated or not seed:
         return Command(update={
             "messages": [ToolMessage(
-                content="No generated item. Call generate_themed_item first.",
+                content="A seed and generated item are required before validation.",
                 tool_call_id=runtime.tool_call_id,
             )],
         })
@@ -311,7 +325,7 @@ async def validate_item(
 
     if result.passed:
         # Cache the validated item
-        _cache_item(runtime.context.learner_id, generated)
+        _cache_item(runtime.context.learner_id, runtime.context.curriculum_id, generated)
         return Command(update={
             "messages": [ToolMessage(
                 content=f"Validation PASSED (score: {result.overall_score:.2f}). Item ready.",
@@ -332,8 +346,8 @@ async def validate_item(
         learner_profile=profile,
     )
 
-    if final_item:
-        _cache_item(runtime.context.learner_id, final_item)
+    if final_item and final_item.get("status") != "seed_fallback":
+        _cache_item(runtime.context.learner_id, runtime.context.curriculum_id, final_item)
         return Command(update={
             "messages": [ToolMessage(
                 content="Regeneration succeeded. Item ready.",
@@ -343,14 +357,13 @@ async def validate_item(
             "validation_result": {"passed": True, "regenerated": True},
         })
 
-    # All attempts failed — fallback to seed
     return Command(update={
         "messages": [ToolMessage(
-            content="Regeneration exhausted. Falling back to seed item.",
+            content="Regeneration exhausted. No validated item is available for delivery.",
             tool_call_id=runtime.tool_call_id,
         )],
-        "generated_item": seed,
-        "validation_result": {"passed": False, "fallback": True},
+        "generated_item": {},
+        "validation_result": {"passed": False},
     })
 
 
@@ -364,8 +377,10 @@ def deliver_item(
     which passes it to the coaching team's present_content tool.
     """
     item = runtime.state.get("generated_item", {})
-    seed = runtime.state.get("current_seed", {})
-    final = item if item else seed
+    validation = runtime.state.get("validation_result", {})
+    if not item or validation.get("passed") is not True:
+        raise ValueError("Cannot deliver an item without successful validation")
+    final = item
 
     return json.dumps({
         "skill_id": final.get("skill_id", ""),
@@ -378,7 +393,7 @@ def deliver_item(
         "difficulty_b": final.get("difficulty_b", 0.0),
         "scaffold_level": final.get("scaffold_level", 3),  # int 1-5, synced with prompt_hierarchy
         "subject": final.get("subject", ""),
-        "is_seed_fallback": not bool(item),
+        "is_seed_fallback": False,
     })
 
 
@@ -386,21 +401,20 @@ def deliver_item(
 # Cache helper
 # ──────────────────────────────────────────────────────────────
 
-def _cache_item(learner_id: str, item: dict):
+def _content_cache_key(learner_id: str, curriculum_id: str, item: dict) -> str:
+    parts = [learner_id, curriculum_id, item.get("seed_id"), item.get("skill_id"), item.get("chain_step")]
+    if any(value is None or value == "" for value in parts):
+        raise ValueError("A learner, curriculum, seed, skill, and step are required for content caching")
+    digest = hashlib.sha256(json.dumps(parts, separators=(",", ":")).encode()).hexdigest()
+    return f"learning-item:v1:{digest}"
+
+
+def _cache_item(learner_id: str, curriculum_id: str, item: dict):
     """Write a validated item to the content cache."""
-    import time
-    db.client.table("content_cache").upsert({
-        "learner_id": learner_id,
-        "skill_id": item.get("skill_id", ""),
-        "chain_step": item.get("chain_step", 0),
-        "question_text": item.get("question_text", ""),
-        "choices": item.get("choices", []),
-        "correct_answer": item.get("correct_answer", ""),
-        "explanation": item.get("explanation", ""),
-        "theme": item.get("theme", ""),
-        "validated": True,
-        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-    }).execute()
+    key = _content_cache_key(learner_id, curriculum_id, item)
+    db.client.table("content_cache").upsert(
+        {"key": key, "content": item}, on_conflict="key"
+    ).execute()
 
 
 # ──────────────────────────────────────────────────────────────
@@ -415,10 +429,10 @@ CONTENT_SYSTEM_PROMPT = SystemMessage(
         "1. lookup_seed — load the seed for the requested skill/step\n"
         "2. check_cache — see if a valid cached item exists "
         "(scoped to runtime.context.learner_id)\n"
-        "3. If cache hit: check_cache loads the cached item; call deliver_item\n"
+        "3. If cache hit: check_cache loads the cached item; call validate_item\n"
         "4. If cache miss: call generate_themed_item\n"
         "5. Call validate_item (handles regeneration automatically)\n"
-        "6. Call deliver_item to return the final content\n\n"
+        "6. If validation passed, call deliver_item; otherwise report that content is unavailable\n\n"
         "Do NOT deviate from this pipeline. Do NOT generate content yourself — "
         "use the tools. The tools handle cross-provider validation internally."
     )

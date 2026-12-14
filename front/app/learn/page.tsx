@@ -26,6 +26,7 @@ import { useInteractiveUI } from "@/lib/hooks/useInteractiveUI";
 import { useLearningActions } from "@/lib/hooks/useLearningActions";
 import { useLearnerProfile } from "@/lib/hooks/useLearnerProfile";
 import { useSupabaseUser } from "@/lib/hooks/useSupabaseUser";
+import { learnerFetch } from "@/lib/learner-api";
 
 type SessionMode = "continue" | "quick" | "review";
 type SessionPhase = "onboarding" | "placement" | "learning" | "review" | "employment" | "wrap_up" | "resuming";
@@ -66,10 +67,6 @@ interface SessionSummaryState {
     sessionMinutes: number;
     nextRecommendation: string;
     noProgress: boolean;
-}
-
-function backendBaseUrl() {
-    return (process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://localhost:8223").replace(/\/+$/, "");
 }
 
 // Placeholder views for tabs we haven't built yet
@@ -237,7 +234,7 @@ export default function AppPage() {
         setShowSummary(false);
 
         try {
-            const response = await fetch(`${backendBaseUrl()}/api/session/start`, {
+            const response = await learnerFetch("/api/session/start", {
                 method: "POST",
                 headers: { "content-type": "application/json" },
                 body: JSON.stringify({ learner_id: learnerId }),
@@ -342,7 +339,7 @@ export default function AppPage() {
 
         setSessionError(null);
         try {
-            const response = await fetch(`${backendBaseUrl()}/api/session/wrap-up`, {
+            const response = await learnerFetch("/api/session/wrap-up", {
                 method: "POST",
                 headers: { "content-type": "application/json" },
                 body: JSON.stringify({
@@ -441,7 +438,7 @@ export default function AppPage() {
     };
 
     return (
-        <>
+        <div className="learning-page">
             <TabShell
                 activeTab={activeTab}
                 onTabChange={handleTabChange}
@@ -497,6 +494,6 @@ export default function AppPage() {
                     onDone={handleSummaryDone}
                 />
             )}
-        </>
+        </div>
     );
 }

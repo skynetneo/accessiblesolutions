@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { DocumentBuilder } from "@/components/career/DocumentBuilder";
-import { ThemePicker } from "@/components/shared/ThemePicker";
 import { FloatingDock } from "@/components/ui/floating-dock";
 import { IconHome, IconFileText, IconUser } from "@tabler/icons-react";
 
@@ -22,7 +21,29 @@ export default function CareerPrepPage() {
                      <span>◭</span> Back to Nexus
                  </Link>
             </header>
-            <main className="flex-1 flex w-full max-w-5xl mx-auto pt-24 pb-24 items-center justify-center">
+            <main className="flex-1 flex flex-col gap-8 w-full max-w-5xl mx-auto px-6 pt-24 pb-24">
+                <section aria-labelledby="oregon-dsp-heading" className="rounded-lg border border-[var(--color-border)] p-6 text-[var(--color-text)]">
+                    <h2 id="oregon-dsp-heading" className="text-xl font-semibold">Explore direct support work in Oregon</h2>
+                    <p className="mt-3 text-sm text-[var(--color-text-secondary)]">
+                        Direct support professionals help people with intellectual and developmental disabilities.
+                        Explore Oregon&apos;s official training resources and workforce research:
+                    </p>
+                    <ul className="mt-3 list-disc space-y-2 pl-5 text-sm">
+                        <li>
+                            <a className="underline" href="https://www.oregon.gov/odhs/providers-partners/idd/Pages/training.aspx">
+                                Oregon ODHS I/DD provider training resources
+                            </a>{" "}— some course links require a Workday Learning account.
+                        </li>
+                        <li>
+                            <a className="underline" href="https://digitalcollections.library.oregon.gov/nodes/view/315005">
+                                Oregon DSP workforce report
+                            </a>{" "}— published in 2025 using 2023 survey data on residential supports; not current job listings.
+                        </li>
+                    </ul>
+                    <p className="mt-3 text-sm text-[var(--color-text-secondary)]">
+                        Job matching, eligibility checks, and credential verification are not available here.
+                    </p>
+                </section>
                 <section className="w-full h-[70vh]">
                     <DocumentBuilder />
                 </section>

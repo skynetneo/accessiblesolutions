@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { learnerFetch } from "@/lib/learner-api";
 
 export interface IkigaiCircle {
     score: number;
@@ -24,15 +25,16 @@ export function useIkigai(learnerId: string | null) {
     useEffect(() => {
         if (!learnerId) return;
 
-        const base = process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://localhost:8000";
         const controller = new AbortController();
 
-        setLoading(true);
-        setError(null);
-
-        fetch(`${base}/api/ikigai/${learnerId}`, {
-            signal: controller.signal,
-        })
+        Promise.resolve()
+            .then(() => {
+                setLoading(true);
+                setError(null);
+                return learnerFetch(`/api/ikigai/${encodeURIComponent(learnerId)}`, {
+                    signal: controller.signal,
+                });
+            })
             .then((res) => {
                 if (!res.ok) {
                     const message = res.status >= 500
@@ -58,5 +60,5 @@ export function useIkigai(learnerId: string | null) {
         return () => controller.abort();
     }, [learnerId]);
 
-    return { data, loading, error };
+    return { data: data?.learner_id === learnerId ? data : null, loading, error };
 }

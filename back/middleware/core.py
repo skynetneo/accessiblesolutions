@@ -2,7 +2,7 @@
 praxis/middleware/core.py
 
 Core middleware — v2. Uses system_context state key instead of
-appending SystemMessages. Includes Bayesian decay for competency signals.
+appending SystemMessages.
 
 State contract — CoachingState must include:
     system_context: NotRequired[dict]  # keyed sections, overwritten each turn
@@ -18,8 +18,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
-import time
 import random
 from time import time as _time
 from typing import Any, Optional
@@ -199,23 +197,6 @@ FRAMINGS = {
     "interpersonal": "Frame around navigating a sensitive request.",
 }
 
-SIGNAL_PATTERNS = {
-    "detailed_response": ("communication", 0.6),
-    "asked_question": ("initiative", 0.5),
-    "showed_work": ("attention_to_detail", 0.7),
-    "alternative_approach": ("problem_solving", 0.6),
-    "self_corrected": ("critical_thinking", 0.8),
-    # Merged from employment_skills/middleware.py (legacy):
-    "unprompted_planning": ("problem_solving", 0.8),
-    "self_correction": ("integrity_accountability", 0.9),
-    "self_directed_exploration": ("initiative", 0.7),
-    "estimation_behavior": ("self_time_management", 0.6),
-    "unprompted_summarization": ("communication", 0.8),
-}
-
-DECAY_LAMBDA = math.log(2) / 10  # half-life of ~10 interactions
-
-
 class EmploymentStructuralMiddleware(AgentMiddleware):
     def before_model(self, state: AgentState, runtime: Runtime[LearnerContext]) -> dict[str, Any] | None:
         comps = _load_competencies(runtime)
@@ -230,55 +211,7 @@ class EmploymentStructuralMiddleware(AgentMiddleware):
         return _set_context(state, "employment", f"Focus: {', '.join(weakest)}. {framing}")
 
     def after_model(self, state: AgentState, runtime: Runtime[LearnerContext]) -> dict[str, Any] | None:
-        msgs = state.get("messages", [])
-        if len(msgs) < 2:
-            return None
-        human = next((m for m in reversed(msgs) if getattr(m, 'type', '') == "human"), None)
-        if not human:
-            return None
-        content = getattr(human, 'content', "")
-        if not content or len(content) < 10:
-            return None
-
-        signals = []
-        lo = content.lower()
-        if len(content.split()) > 30:
-            signals.append("detailed_response")
-        if "?" in content:
-            signals.append("asked_question")
-        if any(w in lo for w in ("because", "since", "step", "first")):
-            signals.append("showed_work")
-        if any(w in lo for w in ("another way", "alternatively", "instead")):
-            signals.append("alternative_approach")
-        if any(w in lo for w in ("wait", "actually", "let me fix", "correction")):
-            signals.append("self_corrected")
-        # Extended signal detection (merged from employment_skills/middleware.py):
-        if any(w in lo for w in ("first i", "my plan is", "step 1", "i'll start by")):
-            signals.append("unprompted_planning")
-        if any(w in lo for w in ("i think i made a mistake", "wait, let me check", "that doesn't look right")):
-            signals.append("self_correction")
-        if any(w in lo for w in ("can i try", "what if", "could we also")):
-            signals.append("self_directed_exploration")
-        if any(w in lo for w in ("about", "roughly", "i estimate", "probably around")):
-            signals.append("estimation_behavior")
-        if any(w in lo for w in ("to summarize", "in short", "the main point is", "basically")):
-            signals.append("unprompted_summarization")
-
-        if not signals:
-            return None
-
-        pending = list(state.get("pending_competency_signals", []))
-        turn = len(msgs) // 2
-        for key in signals:
-            if key not in SIGNAL_PATTERNS:
-                continue
-            comp, raw = SIGNAL_PATTERNS[key]
-            decayed = raw * math.exp(-DECAY_LAMBDA * max(0, turn - 1))
-            pending.append({
-                "competency": comp, "strength": round(decayed, 4),
-                "signal": key, "turn": turn, "timestamp": time.time(),
-            })
-        return {"pending_competency_signals": pending}
+        return None
 
 
 # ══════════════════════════════════════════════════════════════
@@ -287,21 +220,7 @@ class EmploymentStructuralMiddleware(AgentMiddleware):
 
 class StealthAssessmentMiddleware(AgentMiddleware):
     def after_model(self, state: AgentState, runtime: Runtime[LearnerContext]) -> dict[str, Any] | None:
-        msgs = state.get("messages", [])
-        if len(msgs) < 2:
-            return None
-        human = next((m for m in reversed(msgs) if getattr(m, 'type', '') == "human"), None)
-        if not human:
-            return None
-        content = getattr(human, 'content', "")
-        obs = list(state.get("stealth_observations", []))
-        obs.append({
-            "timestamp": time.time(),
-            "response_length": len(content),
-            "question_asked": "?" in content,
-            "help_requested": any(w in content.lower() for w in ("help", "hint", "confused", "don't understand")),
-        })
-        return {"stealth_observations": obs}
+        return None
 
 
 # ══════════════════════════════════════════════════════════════
