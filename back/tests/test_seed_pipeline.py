@@ -8,17 +8,26 @@ from db.seed_pipeline import run_pipeline
 
 
 def seed(seed_id, question="Question?"):
-    return f"SEED_ID: {seed_id}\nSKILL: skill\nSTEP: 1\nSUBJECT: math\n\n[QUESTION]\n{question}\n"
+    return (
+        f"SEED_ID: {seed_id}\nSKILL: skill\nSTEP: 1\nSUBJECT: math\n"
+        f"DIFFICULTY: 0\nDISCRIMINATION: 1\n\n[QUESTION]\n{question}\n"
+        "[ANSWER]\nAnswer\n[EXPLANATION]\nRationale\n"
+    )
 
 
 def test_seed_ids_are_explicit_and_stable_when_reordered(tmp_path):
     path = tmp_path / "seeds.txt"
     path.write_text(seed("first") + "\n\n" + seed("second"), encoding="utf-8")
     assert [item.seed_id for item in parse_seed_file(path)] == ["first", "second"]
+    row = parse_seed_file(path)[0].to_dict()
+    assert row["question_type"] == "short_answer"
+    assert row["correct_rationale"] == "Rationale"
+    assert row["discrimination_a"] == 1
+    assert "passage_text" in row
     path.write_text(seed("second") + "\n\n" + seed("first"), encoding="utf-8")
     assert [item.seed_id for item in parse_seed_file(path)] == ["second", "first"]
     path.write_text("SKILL: skill\n\n[QUESTION]\nQuestion?", encoding="utf-8")
-    with pytest.raises(ValueError, match="missing SEED_ID"):
+    with pytest.raises(ValueError, match="SEED_ID"):
         parse_seed_file(path)
 
 

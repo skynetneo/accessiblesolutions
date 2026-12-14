@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 
 from db.tools_bridge import LearnerContext
+from db import tools_bridge
 from teams import content_generation as content
 
 
@@ -50,9 +51,9 @@ def test_cached_items_must_be_revalidated():
     query = Mock()
     query.select.return_value = query
     query.eq.return_value = query
-    query.limit.return_value = query
-    query.execute.return_value = SimpleNamespace(data=[{"question_text": "cached"}])
-    seed = {"skill_id": "skill", "chain_step": 1}
+    query.maybe_single.return_value = query
+    query.execute.return_value = SimpleNamespace(data={"content": {"question_text": "cached"}})
+    seed = {"seed_id": "seed", "skill_id": "skill", "chain_step": 1}
     client = Mock()
     with patch.object(content, "db", SimpleNamespace(client=client)):
         client.table.return_value = query
@@ -62,3 +63,16 @@ def test_cached_items_must_be_revalidated():
     assert result.update["validation_result"] == {}
     with pytest.raises(ValueError, match="successful validation"):
         content.deliver_item.func(runtime=runtime(result.update))
+
+
+def test_generic_curriculum_tools_cannot_self_promote_content():
+    assert tools_bridge.save_validated_content not in tools_bridge.CURRICULUM_TOOLS
+    with pytest.raises(RuntimeError, match="cannot promote"):
+        asyncio.run(tools_bridge.save_validated_content.coroutine(
+            item_id="item", skill_id="skill", chain_step=1, item_role="target",
+            question_text="question", choices=[], correct_answer="answer",
+            correct_rationale="", theme_applied="", freeform_interest="",
+            modality_id="", validation_score=1, difficulty_b=0,
+            discrimination_a=1, generator_model="generator",
+            validator_model="validator", seed_id="seed",
+        ))

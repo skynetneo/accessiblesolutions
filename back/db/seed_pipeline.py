@@ -4,7 +4,7 @@ back/db/seed_pipeline.py
 Pipeline for importing expert-authored curriculum seeds into the database.
 
 Usage:
-    uv run db/seed_pipeline.py /path/to/seeds [--curriculum comptia_a_plus]
+    uv run -m db.seed_pipeline /path/to/seeds [--curriculum comptia_a_plus]
 
 This script reads all .txt files in the given directory, parses them using
 seed_parser.py, and upserts them into the seed_items Supabase table.

@@ -34,6 +34,7 @@ Usage:
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 from typing import Callable
 from typing import Any, cast
@@ -158,21 +159,19 @@ def check_cache(
     seed = runtime.state.get("current_seed")
     if not seed or seed.get("skill_id") != skill_id or seed.get("chain_step") != chain_step:
         raise ValueError("Load a matching seed before checking the content cache")
+    key = _content_cache_key(learner_id, runtime.context.curriculum_id, seed)
     result = db.client.table("content_cache") \
-        .select("*") \
-        .eq("skill_id", skill_id) \
-        .eq("chain_step", chain_step) \
-        .eq("learner_id", learner_id) \
-        .eq("curriculum_id", runtime.context.curriculum_id) \
-        .eq("validated", True) \
-        .limit(1) \
+        .select("content") \
+        .eq("key", key) \
+        .maybe_single() \
         .execute()
 
-    if result and result.data:
-        cached_row = result.data[0]
+    cached_row = result.data if result else None
+    cached_content = cached_row.get("content") if isinstance(cached_row, dict) else None
+    if isinstance(cached_content, dict) and cached_content:
         cached_item = {
             **(seed if isinstance(seed, dict) else {}),
-            **cached_row,
+            **cached_content,
         }
         return Command(update={
             "messages": [ToolMessage(
@@ -402,22 +401,20 @@ def deliver_item(
 # Cache helper
 # ──────────────────────────────────────────────────────────────
 
+def _content_cache_key(learner_id: str, curriculum_id: str, item: dict) -> str:
+    parts = [learner_id, curriculum_id, item.get("seed_id"), item.get("skill_id"), item.get("chain_step")]
+    if any(value is None or value == "" for value in parts):
+        raise ValueError("A learner, curriculum, seed, skill, and step are required for content caching")
+    digest = hashlib.sha256(json.dumps(parts, separators=(",", ":")).encode()).hexdigest()
+    return f"learning-item:v1:{digest}"
+
+
 def _cache_item(learner_id: str, curriculum_id: str, item: dict):
     """Write a validated item to the content cache."""
-    import time
-    db.client.table("content_cache").upsert({
-        "learner_id": learner_id,
-        "curriculum_id": curriculum_id,
-        "skill_id": item.get("skill_id", ""),
-        "chain_step": item.get("chain_step", 0),
-        "question_text": item.get("question_text", ""),
-        "choices": item.get("choices", []),
-        "correct_answer": item.get("correct_answer", ""),
-        "explanation": item.get("explanation", ""),
-        "theme": item.get("theme", ""),
-        "validated": True,
-        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-    }).execute()
+    key = _content_cache_key(learner_id, curriculum_id, item)
+    db.client.table("content_cache").upsert(
+        {"key": key, "content": item}, on_conflict="key"
+    ).execute()
 
 
 # ──────────────────────────────────────────────────────────────

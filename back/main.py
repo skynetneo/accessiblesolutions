@@ -458,7 +458,6 @@ async def health():
                 "EmploymentStructural",
                 "MicroTheming",
                 "ZPD",
-                "StealthAssessment",
             ],
             "career": ["SafeCopilotKit"],
             "fyndr": ["SafeCopilotKit"],
@@ -705,25 +704,24 @@ async def get_learner_profile_summary(
 ):
     require_learner_owner(learner_id, authenticated_id)
     client = await get_async_client()
-    profile_res, gamification_res, competency_res = await asyncio.gather(
+    profile_res, badge_res, competency_res = await asyncio.gather(
         client.table("learner_profiles")
-        .select("learner_id, name, email, interests, learning_style, career_goal, created_at")
+        .select("learner_id, display_name, interests, modality_preference, target_career_cluster, xp_total, streak_current")
         .eq("learner_id", learner_id)
         .maybe_single()
         .execute(),
-        client.table("gamification_state")
-        .select("xp, level, streak_days, shields_available, badges_earned")
+        client.table("learner_badges")
+        .select("badge_id")
         .eq("learner_id", learner_id)
-        .maybe_single()
         .execute(),
         client.table("learner_competencies")
-        .select("competency, score, demonstrated_count")
+        .select("competency, strength, demonstrated_count")
         .eq("learner_id", learner_id)
         .execute(),
     )
 
     profile = _as_dict(getattr(profile_res, "data", None))
-    gamification = _as_dict(getattr(gamification_res, "data", None))
+    badges = _as_dict_list(getattr(badge_res, "data", None))
     competency_rows = _as_dict_list(getattr(competency_res, "data", None))
     competencies = [
         {
@@ -737,16 +735,16 @@ async def get_learner_profile_summary(
 
     return {
         "learner_id": learner_id,
-        "name": profile.get("name", ""),
-        "email": profile.get("email", ""),
+        "name": profile.get("display_name", ""),
+        "email": "",
         "interests": profile.get("interests", []),
-        "learning_style": profile.get("learning_style", "balanced"),
-        "career_goal": profile.get("career_goal", ""),
-        "xp": gamification.get("xp", 0),
-        "level": gamification.get("level", 1),
-        "streak_days": gamification.get("streak_days", 0),
-        "shields_available": gamification.get("shields_available", 0),
-        "badges_earned": gamification.get("badges_earned", []),
+        "learning_style": profile.get("modality_preference", "balanced"),
+        "career_goal": profile.get("target_career_cluster", ""),
+        "xp": profile.get("xp_total", 0),
+        "level": 1,
+        "streak_days": profile.get("streak_current", 0),
+        "shields_available": 0,
+        "badges_earned": [row["badge_id"] for row in badges if row.get("badge_id")],
         "competencies": competencies,
     }
 
@@ -772,7 +770,7 @@ async def bootstrap_learner(
 
     existing_res = await (
         client.table("learner_profiles")
-        .select("learner_id, name, email, interests, learning_style, career_goal")
+        .select("learner_id, display_name, interests, modality_preference, target_career_cluster, curriculum_id")
         .eq("learner_id", req.learner_id)
         .maybe_single()
         .execute()
@@ -782,11 +780,11 @@ async def bootstrap_learner(
     merged_interests = list({*(existing.get("interests") or []), *req.interests, *req.extracted_skills})
     profile = {
         "learner_id": req.learner_id,
-        "name": req.name or existing.get("name") or (req.email.split("@")[0] if req.email else "Learner"),
-        "email": req.email or existing.get("email"),
+        "display_name": req.name or existing.get("display_name") or (req.email.split("@")[0] if req.email else "Learner"),
         "interests": merged_interests,
-        "learning_style": existing.get("learning_style", "balanced"),
-        "career_goal": req.career_goal or existing.get("career_goal"),
+        "modality_preference": existing.get("modality_preference", "balanced"),
+        "target_career_cluster": req.career_goal or existing.get("target_career_cluster", ""),
+        "curriculum_id": existing.get("curriculum_id", "ged"),
         "updated_at": now,
     }
     if not existing:
@@ -897,15 +895,16 @@ async def save_resume(
 
     client = await get_async_client()
     now = datetime.now(tz.utc).isoformat()
-    row = {
-        "learner_id": req.learner_id,
-        "filename": req.filename,
-        "extracted_text": req.text,
-        "created_at": now,
-        "version": "latest",
-    }
     try:
-        await client.table("resume_versions").upsert(row, on_conflict="learner_id,version").execute()
+        await client.table("work_profiles").upsert(
+            {
+                "learner_id": req.learner_id,
+                "resume_raw_text": req.text,
+                "updated_at": now,
+            },
+            on_conflict="learner_id",
+            default_to_null=False,
+        ).execute()
         return {"ok": True, "learner_id": req.learner_id, "version": "latest"}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Failed to save resume: {exc}") from exc

@@ -69,12 +69,8 @@ class _SyncProxy:
         return self.client.table(name)
 
     def _query_table(self, name: str, curriculum_id: str = "ged"):
-        """Query a table with curriculum scoping when available."""
-        try:
-            return self.table(name).select("*").eq("curriculum_id", curriculum_id)
-        except Exception as exc:
-            logger.warning("Falling back to unscoped query for table '%s': %s", name, exc)
-            return self.table(name).select("*")
+        """Query a curriculum-scoped table."""
+        return self.table(name).select("*").eq("curriculum_id", curriculum_id)
 
     def fetch_seeds(
         self,
@@ -88,10 +84,9 @@ class _SyncProxy:
         limit: int = 5,
     ) -> list[dict]:
         """Fetch seeds filtered by parameters."""
-        def _build_query(include_curriculum: bool):
+        def _build_query():
             query = self.table("seed_items").select("*").eq("subject", subject).eq("skill_id", skill_id)
-            if include_curriculum:
-                query = query.eq("curriculum_id", curriculum_id)
+            query = query.eq("curriculum_id", curriculum_id)
             if chain_step is not None:
                 query = query.eq("chain_step", chain_step)
             if fluency_probe_only:
@@ -102,11 +97,7 @@ class _SyncProxy:
                 query = query.lte("difficulty_b", difficulty_max)
             return query.limit(limit)
 
-        try:
-            return _build_query(include_curriculum=True).execute().data or []
-        except Exception as exc:
-            logger.warning("Falling back to seed query without curriculum filter: %s", exc)
-            return _build_query(include_curriculum=False).execute().data or []
+        return _build_query().execute().data or []
 
     def fetch_seeds_for_step_range(
         self,
@@ -117,19 +108,15 @@ class _SyncProxy:
         curriculum_id: str = "ged",
     ) -> dict[int, list[dict]]:
         """Fetch seeds for multiple chain steps, grouped by step."""
-        def _build_query(include_curriculum: bool):
+        def _build_query():
             query = self.table("seed_items").select("*").eq("subject", subject).eq("skill_id", skill_id)
-            if include_curriculum:
-                query = query.eq("curriculum_id", curriculum_id)
+            query = query.eq("curriculum_id", curriculum_id)
+            query = query.eq("chain_id", chain_id)
             if step_numbers:
                 query = query.in_("chain_step", step_numbers)
             return query
 
-        try:
-            records = _build_query(include_curriculum=True).execute().data or []
-        except Exception as exc:
-            logger.warning("Falling back to step-range seed query without curriculum filter: %s", exc)
-            records = _build_query(include_curriculum=False).execute().data or []
+        records = _build_query().execute().data or []
         
         result = {}
         for r in records:
@@ -144,29 +131,18 @@ class _SyncProxy:
         subject: str | None = None,
         curriculum_id: str = "ged",
     ) -> list[dict]:
-        try:
-            query = self._query_table("skill_chains", curriculum_id=curriculum_id)
-            if subject:
-                query = query.eq("subject", subject)
-            return query.execute().data or []
-        except Exception as exc:
-            logger.warning("Falling back to unscoped chain query: %s", exc)
-            query = self.table("skill_chains").select("*")
-            if subject:
-                query = query.eq("subject", subject)
-            return query.execute().data or []
+        query = self._query_table("skill_chains", curriculum_id=curriculum_id)
+        if subject:
+            query = query.eq("subject", subject)
+        return query.execute().data or []
 
     def fetch_chain(
         self,
         skill_id: str,
         curriculum_id: str = "ged",
     ) -> dict | None:
-        try:
-            query = self._query_table("skill_chains", curriculum_id=curriculum_id).eq("skill_id", skill_id)
-            return query.maybe_single().execute().data
-        except Exception as exc:
-            logger.warning("Falling back to unscoped chain lookup for '%s': %s", skill_id, exc)
-            return self.table("skill_chains").select("*").eq("skill_id", skill_id).maybe_single().execute().data
+        query = self._query_table("skill_chains", curriculum_id=curriculum_id).eq("skill_id", skill_id)
+        return query.maybe_single().execute().data
 
     def fetch_cached_items(
         self,
@@ -180,17 +156,10 @@ class _SyncProxy:
         limit: int = 8,
         curriculum_id: str = "ged",
     ) -> list[dict]:
-        try:
-            query = self._query_table("content_cache", curriculum_id=curriculum_id).eq("skill_id", skill_id)
-            if chain_step is not None:
-                query = query.eq("chain_step", chain_step)
-            rows = query.limit(max(limit * 4, 16)).execute().data or []
-        except Exception as exc:
-            logger.warning("Falling back to unscoped content cache query for '%s': %s", skill_id, exc)
-            query = self.table("content_cache").select("*").eq("skill_id", skill_id)
-            if chain_step is not None:
-                query = query.eq("chain_step", chain_step)
-            rows = query.limit(max(limit * 4, 16)).execute().data or []
+        query = self._query_table("content_cache", curriculum_id=curriculum_id).eq("skill_id", skill_id)
+        if chain_step is not None:
+            query = query.eq("chain_step", chain_step)
+        rows = query.limit(max(limit * 4, 16)).execute().data or []
         filtered: list[dict] = []
         for row in rows:
             row_item_role = row.get("item_role")
@@ -252,13 +221,9 @@ class _SyncProxy:
     def write_generated_item(self, row: dict) -> list[dict]:
         payload = dict(row)
         payload.setdefault("validated", payload.get("status") == "validated")
-        payload.setdefault("curriculum_id", "ged")
-        try:
-            return self.table("content_cache").upsert(payload).execute().data or []
-        except Exception as exc:
-            logger.warning("Retrying generated-item upsert without curriculum_id: %s", exc)
-            payload.pop("curriculum_id", None)
-            return self.table("content_cache").upsert(payload).execute().data or []
+        if not isinstance(payload.get("curriculum_id"), str) or not payload["curriculum_id"].strip():
+            raise ValueError("A curriculum_id is required for generated items")
+        return self.table("content_cache").upsert(payload).execute().data or []
 
     def fetch_learning_style_tips(self, style_id: str) -> list[dict]:
         """Load optional learning-style guidance if the table exists."""

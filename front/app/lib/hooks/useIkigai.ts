@@ -27,12 +27,14 @@ export function useIkigai(learnerId: string | null) {
 
         const controller = new AbortController();
 
-        setLoading(true);
-        setError(null);
-
-        learnerFetch(`/api/ikigai/${encodeURIComponent(learnerId)}`, {
-            signal: controller.signal,
-        })
+        Promise.resolve()
+            .then(() => {
+                setLoading(true);
+                setError(null);
+                return learnerFetch(`/api/ikigai/${encodeURIComponent(learnerId)}`, {
+                    signal: controller.signal,
+                });
+            })
             .then((res) => {
                 if (!res.ok) {
                     const message = res.status >= 500
@@ -58,5 +60,5 @@ export function useIkigai(learnerId: string | null) {
         return () => controller.abort();
     }, [learnerId]);
 
-    return { data, loading, error };
+    return { data: data?.learner_id === learnerId ? data : null, loading, error };
 }

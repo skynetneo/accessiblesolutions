@@ -9,6 +9,7 @@ Seed format (one item per block, separated by blank lines):
     SKILL: rla.reading.main_idea
     STEP: 1
     DIFFICULTY: -0.5
+    DISCRIMINATION: 1.0
     SCAFFOLD: 3
     SUBJECT: rla
     CURRICULUM: ged
@@ -44,6 +45,7 @@ If [CHOICES] is absent, the item is treated as free-response.
 from __future__ import annotations
 
 import re
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -54,6 +56,7 @@ class SeedItem:
     skill_id: str
     chain_step: int
     difficulty_b: float
+    discrimination_a: float
     scaffold_level: int  # 1-5, standardized with prompt_hierarchy.py
     subject: str
     passage: str
@@ -73,17 +76,19 @@ class SeedItem:
             "scaffold_level": self.scaffold_level,
             "subject": self.subject,
             "curriculum_id": self.curriculum_id,
-            "passage": self.passage,
+            "passage_text": self.passage,
             "question_text": self.question_text,
+            "question_type": "multiple_choice" if self.choices else "short_answer",
+            "discrimination_a": self.discrimination_a,
             "choices": self.choices,
             "correct_answer": self.correct_answer,
-            "explanation": self.explanation,
+            "correct_rationale": self.explanation,
         }
 
 
 # Header key patterns
 _HEADER_RE = re.compile(
-    r"^(SEED_ID|SKILL|STEP|DIFFICULTY|SCAFFOLD|SUBJECT|CURRICULUM)\s*:\s*(.+)$",
+    r"^(SEED_ID|SKILL|STEP|DIFFICULTY|DISCRIMINATION|SCAFFOLD|SUBJECT|CURRICULUM)\s*:\s*(.+)$",
     re.IGNORECASE,
 )
 
@@ -155,6 +160,21 @@ def _parse_block(block: str) -> Optional[SeedItem]:
     if not question:
         return None
 
+    required = ("SEED_ID", "SKILL", "STEP", "SUBJECT", "DIFFICULTY", "DISCRIMINATION")
+    missing = [key for key in required if not headers.get(key)]
+    if missing:
+        raise ValueError(f"Missing required headers: {', '.join(missing)}")
+    if not answer or not explanation:
+        raise ValueError("Each item requires an answer and explanation or rationale")
+    discrimination = float(headers["DISCRIMINATION"])
+    difficulty = float(headers["DIFFICULTY"])
+    step = int(headers["STEP"])
+    scaffold = int(headers.get("SCAFFOLD", "3"))
+    if not math.isfinite(discrimination) or discrimination <= 0 or not math.isfinite(difficulty):
+        raise ValueError("DIFFICULTY and positive DISCRIMINATION must be finite")
+    if step < 1 or not 1 <= scaffold <= 5:
+        raise ValueError("STEP must be positive and SCAFFOLD must be between 1 and 5")
+
     # Parse choices: "A) ...", "B) ...", etc.
     choices: list[str] = []
     if choices_raw:
@@ -172,12 +192,15 @@ def _parse_block(block: str) -> Optional[SeedItem]:
         idx = ord(correct.upper()) - ord("A")
         if 0 <= idx < len(choices):
             correct = choices[idx]
+    if choices and correct not in choices:
+        raise ValueError("Multiple-choice answer must match one of the choices")
 
     return SeedItem(
         skill_id=headers.get("SKILL", "unknown"),
-        chain_step=int(headers.get("STEP", "0")),
-        difficulty_b=float(headers.get("DIFFICULTY", "0.0")),
-        scaffold_level=int(headers.get("SCAFFOLD", "3")),
+        chain_step=step,
+        difficulty_b=difficulty,
+        discrimination_a=discrimination,
+        scaffold_level=scaffold,
         subject=headers.get("SUBJECT", ""),
         curriculum_id=headers.get("CURRICULUM", "ged").lower(),
         passage=passage,

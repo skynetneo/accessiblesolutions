@@ -438,7 +438,7 @@ export default function AppPage() {
     };
 
     return (
-        <>
+        <div className="learning-page">
             <TabShell
                 activeTab={activeTab}
                 onTabChange={handleTabChange}
@@ -494,6 +494,6 @@ export default function AppPage() {
                     onDone={handleSummaryDone}
                 />
             )}
-        </>
+        </div>
     );
 }

@@ -73,5 +73,5 @@ export function useLearnerProfile(learnerId: string | null) {
         return () => controller.abort();
     }, [learnerId, refreshKey]);
 
-    return { data, loading, error, refetch };
+    return { data: data?.learner_id === learnerId ? data : null, loading, error, refetch };
 }

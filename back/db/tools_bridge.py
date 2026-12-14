@@ -51,6 +51,11 @@ from langgraph.types import Command
 from db.client import db
 from scaffolding.prompt_hierarchy import LEVEL_MAX as PROMPT_LEVEL_INDEPENDENT
 
+_PROMPT_LEVEL_FOR_DATABASE = {
+    1: 1, 2: 2, 3: 2, 4: 3, 5: 4,
+    6: 3, 7: 4, 8: 4, 9: 4, 10: 5,
+}
+
 
 # ──────────────────────────────────────────────────────────────
 # Context schema — passed at invocation time to every agent
@@ -508,7 +513,10 @@ async def record_mastery_attempt(
     prompt_level: int,
     runtime: ToolRuntime[LearnerContext],
 ) -> str:
-    """Record a learning attempt and update mastery tracking."""
+    """Record a response using the coaching team's 10-level prompt hierarchy."""
+    if prompt_level not in _PROMPT_LEVEL_FOR_DATABASE:
+        raise ValueError("Prompt level must be between 1 and 10")
+    database_prompt_level = _PROMPT_LEVEL_FOR_DATABASE[prompt_level]
     learner_id = runtime.context.learner_id
     now = datetime.now(timezone.utc)
     now_str = now.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -518,6 +526,7 @@ async def record_mastery_attempt(
         lambda: db.client.table("learner_mastery")
         .select("*")
         .eq("learner_id", learner_id)
+        .eq("curriculum_id", runtime.context.curriculum_id)
         .eq("skill_id", skill_id)
         .eq("chain_step", chain_step)
         .maybe_single()
@@ -536,27 +545,27 @@ async def record_mastery_attempt(
             consecutive_correct = 0
             consecutive_errors = row.get("consecutive_errors", 0) + 1
 
-        # Check mastery: 5 consecutive correct at the INDEPENDENT level
-        mastered = consecutive_correct >= 5 and prompt_level == PROMPT_LEVEL_INDEPENDENT
+        independent_correct = (
+            row.get("consecutive_independent_correct", 0) + 1
+            if correct and prompt_level == PROMPT_LEVEL_INDEPENDENT
+            else 0
+        )
+        mastered = bool(row.get("mastered"))
         
         # Determine dates
         mastered_at = row.get("mastered_at")
         review_interval = row.get("review_interval_days", 1)
         next_review_at = row.get("next_review_at")
         
-        if mastered and not row.get("mastered"):
-            # First time mastering!
-            mastered_at = now_str
-            review_interval = 1
-            next_review_at = (now + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        elif mastered and correct:
+        if mastered and independent_correct >= 5:
             # Maintained mastery, push the review date back further (Spaced Retrieval)
             review_interval = min(review_interval * 2, 30) # Cap at 30 days
             next_review_at = (now + timedelta(days=review_interval)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
         update = {
-            "prompt_level": prompt_level,
+            "prompt_level": database_prompt_level,
             "consecutive_correct": consecutive_correct,
+            "consecutive_independent_correct": independent_correct,
             "consecutive_errors": consecutive_errors,
             "total_attempts": total_attempts,
             "total_correct": total_correct,
@@ -575,19 +584,24 @@ async def record_mastery_attempt(
             .execute()
         )
 
-        status = "MASTERED!" if mastered and not row.get("mastered") else (
-            f"streak={consecutive_correct}" if correct else f"errors={consecutive_errors}"
+        status = f"streak={consecutive_correct}" if correct else f"errors={consecutive_errors}"
+        return (
+            f"Recorded: {skill_id}/{chain_step} {'✓' if correct else '✗'} "
+            f"(level={prompt_level}, {status}). Automatic mastery awards are paused."
         )
-        return f"Recorded: {skill_id}/{chain_step} {'✓' if correct else '✗'} (level={prompt_level}, {status})"
 
     else:
         # First attempt on this skill/step
         new_row = {
             "learner_id": learner_id,
+            "curriculum_id": runtime.context.curriculum_id,
             "skill_id": skill_id,
             "chain_step": chain_step,
-            "prompt_level": prompt_level,
+            "prompt_level": database_prompt_level,
             "consecutive_correct": 1 if correct else 0,
+            "consecutive_independent_correct": (
+                1 if correct and prompt_level == PROMPT_LEVEL_INDEPENDENT else 0
+            ),
             "consecutive_errors": 0 if correct else 1,
             "total_attempts": 1,
             "total_correct": 1 if correct else 0,
@@ -599,7 +613,10 @@ async def record_mastery_attempt(
         }
 
         await asyncio.to_thread(lambda: db.client.table("learner_mastery").insert(new_row).execute())
-        return f"First attempt: {skill_id}/{chain_step} {'✓' if correct else '✗'} (level={prompt_level})"
+        return (
+            f"First attempt: {skill_id}/{chain_step} {'✓' if correct else '✗'} "
+            f"(level={prompt_level}). Automatic mastery awards are paused."
+        )
 
 
 @tool
@@ -681,7 +698,7 @@ async def get_competency_profile(
 
     data = result.data or []
     if not data:
-        return "No competency data. The structural layer will begin tracking automatically."
+        return "No competency data. Automatic behavioral scoring is currently disabled."
     return json.dumps(data, indent=2, default=str)
 
 
@@ -692,88 +709,8 @@ async def update_competency_score(
     strength: float,
     runtime: ToolRuntime[LearnerContext],
 ) -> str:
-    """Record a competency demonstration observation.
-
-    Called by the EmploymentSkillsStructuralMiddleware after detecting
-    behavioral signals. The learner never sees this happening.
-
-    Uses rolling average with recency bias for the strength score.
-
-    Args:
-        competency: One of the 12 employment competencies
-        signal: What was observed (e.g. "unprompted_planning", "self_correction")
-        strength: Confidence in the observation (0.0-1.0)
-    """
-    learner_id = runtime.context.learner_id
-    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-
-    # Fetch existing competency record
-    existing = await asyncio.to_thread(
-        lambda: db.client.table("learner_competencies")
-        .select("*")
-        .eq("learner_id", learner_id)
-        .eq("competency", competency)
-        .maybe_single()
-        .execute()
-    )
-
-    if existing.data:
-        row = existing.data
-        old_strength = row.get("strength", 0.0)
-        count = row.get("demonstrated_count", 0)
-        # Rolling average with recency bias (cap lookback at 10)
-        new_strength = (old_strength * min(count, 10) + strength) / (min(count, 10) + 1)
-
-        notes = row.get("notes", [])
-        if isinstance(notes, str):
-            try:
-                notes = json.loads(notes)
-            except (json.JSONDecodeError, TypeError):
-                notes = []
-        notes.append(f"{now}: {signal}")
-        if len(notes) > 20:
-            notes = notes[-20:]
-
-        update = {
-            "strength": round(new_strength, 4),
-            "demonstrated_count": count + 1,
-            "last_demonstrated": now,
-            "notes": json.dumps(notes),
-            "updated_at": now,
-        }
-
-        await asyncio.to_thread(
-            lambda: db.client.table("learner_competencies")
-            .update(update)
-            .eq("id", row["id"])
-            .execute()
-        )
-
-        return (
-            f"Updated {competency}: {old_strength:.2f}→{new_strength:.2f} "
-            f"(signal={signal}, count={count + 1})"
-        )
-
-    else:
-        new_row = {
-            "learner_id": learner_id,
-            "competency": competency,
-            "strength": round(strength, 4),
-            "demonstrated_count": 1,
-            "prompted_count": 0,
-            "last_demonstrated": now,
-            "notes": json.dumps([f"{now}: {signal}"]),
-            "created_at": now,
-            "updated_at": now,
-        }
-
-        await asyncio.to_thread(
-            lambda: db.client.table("learner_competencies")
-            .insert(new_row)
-            .execute()
-        )
-
-        return f"First observation for {competency}: {signal} (strength={strength:.2f})"
+    """Behavior-based competency scoring is unavailable pending consent controls."""
+    raise RuntimeError("Behavioral competency scoring is disabled pending consent controls")
 
 
 # ──────────────────────────────────────────────────────────────
@@ -786,38 +723,8 @@ async def log_stealth_observation(
     data: dict,
     runtime: ToolRuntime[LearnerContext],
 ) -> str:
-    """Log a behavioral observation without the learner knowing.
-
-    Stealth assessment captures signals like response patterns, error types,
-    help-seeking behavior, and engagement indicators. These feed into
-    profile adaptations but NEVER affect mastery determination.
-
-    Args:
-        observation_type: Category of observation
-            - "response_latency": Time to respond (for UX adaptation, NOT mastery)
-            - "error_pattern": Type of error made
-            - "help_seeking": Whether/how learner asked for help
-            - "engagement": Response length, question-asking, elaboration
-            - "competency_signal": Employment competency demonstration
-            - "misconception": Detected misconception pattern
-        data: Observation payload (varies by type)
-    """
-    learner_id = runtime.context.learner_id
-    session_id = runtime.context.session_id
-
-    row = {
-        "learner_id": learner_id,
-        "session_id": session_id,
-        "observation_type": observation_type,
-        "data": json.dumps(data) if isinstance(data, dict) else data,
-        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-    }
-
-    await asyncio.to_thread(
-        lambda: db.client.table("stealth_observations").insert(row).execute()
-    )
-
-    return f"Logged stealth: {observation_type}"
+    """Behavioral observation recording is unavailable until consent is supported."""
+    raise RuntimeError("Behavioral observation recording is disabled pending consent controls")
 
 
 # ──────────────────────────────────────────────────────────────
@@ -904,11 +811,6 @@ MASTERY_TOOLS = [
 
 COMPETENCY_TOOLS = [
     get_competency_profile,
-    update_competency_score,
-]
-
-STEALTH_TOOLS = [
-    log_stealth_observation,
 ]
 
 EMPLOYMENT_TOOLS = [
@@ -917,8 +819,8 @@ EMPLOYMENT_TOOLS = [
 ]
 
 # What each team needs:
-ASSESSMENT_TEAM_TOOLS = CURRICULUM_TOOLS + LEARNER_TOOLS + MASTERY_TOOLS + STEALTH_TOOLS
+ASSESSMENT_TEAM_TOOLS = CURRICULUM_TOOLS + LEARNER_TOOLS + MASTERY_TOOLS
 CONTENT_TEAM_TOOLS = CURRICULUM_TOOLS + LEARNER_TOOLS
-COACHING_TEAM_TOOLS = CURRICULUM_TOOLS + LEARNER_TOOLS + MASTERY_TOOLS + COMPETENCY_TOOLS + STEALTH_TOOLS
+COACHING_TEAM_TOOLS = CURRICULUM_TOOLS + LEARNER_TOOLS + MASTERY_TOOLS + COMPETENCY_TOOLS
 EMPLOYMENT_TEAM_TOOLS = EMPLOYMENT_TOOLS + LEARNER_TOOLS + COMPETENCY_TOOLS
 GAMIFICATION_TEAM_TOOLS = LEARNER_TOOLS + MASTERY_TOOLS + COMPETENCY_TOOLS

@@ -33,6 +33,9 @@ export default function PrivacyPage() {
                     <p className="mt-3 leading-7">
                         We use data to keep you signed in, remember progress, adapt learning support,
                         improve reliability, and protect the platform. We do not sell user data.
+                        Automatic behavioral observation and behavioral competency scoring are
+                        currently paused while consent controls are developed. Previously stored
+                        observations and scores are not automatically deleted.
                     </p>
                 </section>
 

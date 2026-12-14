@@ -1,27 +1,7 @@
 """
 praxis/assessment/stealth_processor.py
 
-Aggregates raw stealth observations into actionable profile updates.
-
-The middleware stack (StealthAssessmentMiddleware, EmploymentStructuralMiddleware)
-collects raw behavioral signals every model call. This processor runs periodically
-(end of session or on-demand) to analyze accumulated observations and update the
-learner's profile, competency scores, and coaching preferences.
-
-It does NOT affect mastery determination. Ever.
-
-Usage:
-    from assessment.stealth_processor import StealthProcessor
-
-    processor = StealthProcessor()
-    updates = await processor.process_session(learner_id, session_id)
-    # updates = {
-    #     "modality_weights": {"visual": 0.6, "reading": 0.3, "kinesthetic": 0.1},
-    #     "coaching_tone": "encouraging",
-    #     "competency_updates": [{"competency": "communication", "delta": +0.05}],
-    #     "detected_misconceptions": ["fraction_ordering_by_denominator"],
-    #     "fatigue_detected": False,
-    # }
+Behavioral observation processing is disabled pending consent controls.
 """
 
 from __future__ import annotations
@@ -57,55 +37,8 @@ class StealthProcessor:
         learner_id: str,
         session_id: str,
     ) -> dict:
-        """Process all observations from a session and return profile updates.
-
-        Args:
-            learner_id: The learner
-            session_id: The session to process
-
-        Returns:
-            Dict of profile updates to apply
-        """
-        observations = await self._load_observations(learner_id, session_id)
-        if not observations:
-            return {}
-
-        results = {}
-
-        # 1. Fatigue detection
-        results["fatigue_detected"] = self._detect_fatigue(observations)
-
-        # 2. Error pattern → misconception clustering
-        misconceptions = self._cluster_errors(observations)
-        if misconceptions:
-            results["detected_misconceptions"] = misconceptions
-
-        # 3. Help-seeking → coaching tone
-        tone_suggestion = self._analyze_help_seeking(observations)
-        if tone_suggestion:
-            results["coaching_tone"] = tone_suggestion
-
-        # 4. Competency signal aggregation
-        competency_updates = self._aggregate_competencies(observations)
-        if competency_updates:
-            results["competency_updates"] = competency_updates
-            await self._persist_competency_updates(learner_id, competency_updates)
-
-        # 5. Modality preference
-        modality = self._infer_modality_preference(observations)
-        if modality:
-            results["modality_weights"] = modality
-
-        # 6. Apply profile updates
-        profile_patch = {}
-        if "coaching_tone" in results:
-            profile_patch["coaching_tone"] = results["coaching_tone"]
-        if "modality_weights" in results:
-            profile_patch["modality_weights"] = results["modality_weights"]
-        if profile_patch:
-            await self._update_profile(learner_id, profile_patch)
-
-        return results
+        """Reject observation processing until consent controls are available."""
+        raise RuntimeError("Behavioral observation processing is disabled pending consent controls")
 
     # ── Detection methods ──────────────────────────────────────
 
