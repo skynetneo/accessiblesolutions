@@ -57,7 +57,11 @@ from db.tools_bridge import (
 )
 from assessment.cat_engine import CATEngine, CATItem, CATState
 from curriculum.profile import get_current_curriculum
-from model_factory import DEFAULT_BASE_MODEL, init_praxis_chat_model
+from model_factory import (
+    DEFAULT_BASE_MODEL,
+    init_praxis_chat_model,
+    model_provider_key,
+)
 from middleware.core import render_system_context
 
 # ──────────────────────────────────────────────────────────────
@@ -598,10 +602,10 @@ SUMMARIZATION_MODEL = os.environ.get(
 
 def _available_summarization_model(configured: str) -> str:
     """Use configured summarization model only if its provider package exists."""
-    provider = configured.split(":", 1)[0].split("/", 1)[0].strip().lower()
+    provider = model_provider_key(configured)
     provider_modules = {
         "anthropic": "langchain_anthropic",
-        "deepseek": "langchain_deepseek",
+        "deepseek": "langchain_openai",
         "google_genai": "langchain_google_genai",
         "google": "langchain_google_genai",
         "openai": "langchain_openai",

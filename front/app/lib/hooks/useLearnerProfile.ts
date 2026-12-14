@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { learnerFetch } from "@/lib/learner-api";
 
 export interface CompetencyScore {
     competency: string;
@@ -36,7 +37,6 @@ export function useLearnerProfile(learnerId: string | null) {
     useEffect(() => {
         if (!learnerId) return;
 
-        const base = process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://localhost:8223";
         const controller = new AbortController();
 
         Promise.resolve()
@@ -44,7 +44,7 @@ export function useLearnerProfile(learnerId: string | null) {
                 setLoading(true);
                 setError(null);
 
-                return fetch(`${base}/api/learner/me?learner_id=${encodeURIComponent(learnerId)}`, {
+                return learnerFetch(`/api/learner/me?learner_id=${encodeURIComponent(learnerId)}`, {
                     signal: controller.signal,
                 });
             })

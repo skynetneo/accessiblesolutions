@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { learnerFetch } from "@/lib/learner-api";
 
 export interface IkigaiCircle {
     score: number;
@@ -24,13 +25,12 @@ export function useIkigai(learnerId: string | null) {
     useEffect(() => {
         if (!learnerId) return;
 
-        const base = process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://localhost:8000";
         const controller = new AbortController();
 
         setLoading(true);
         setError(null);
 
-        fetch(`${base}/api/ikigai/${learnerId}`, {
+        learnerFetch(`/api/ikigai/${encodeURIComponent(learnerId)}`, {
             signal: controller.signal,
         })
             .then((res) => {

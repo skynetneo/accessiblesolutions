@@ -22,6 +22,7 @@ from __future__ import annotations
 import atexit
 import asyncio
 import hmac
+import hashlib
 import importlib
 import json
 import math
@@ -34,8 +35,9 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Response, status
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 import uvicorn
 
@@ -54,13 +56,10 @@ if not hasattr(langchain_core.tools, "InjectedToolCallId"):
 
 from deepagents.backends.state import StateBackend
 
-from copilotkit import CopilotKitMiddleware, LangGraphAGUIAgent
-from ag_ui_langgraph import add_langgraph_fastapi_endpoint
-
-try:
-    from safe_agui_agent import SafeLangGraphAGUIAgent
-except ImportError:  # pragma: no cover - optional local wrapper from Block 2
-    SafeLangGraphAGUIAgent = LangGraphAGUIAgent  # type: ignore
+from copilotkit import CopilotKitMiddleware
+from ag_ui.core.types import RunAgentInput
+from ag_ui.encoder import EventEncoder
+from safe_agui_agent import SafeLangGraphAGUIAgent
 
 try:
     from langchain_tavily import TavilySearch
@@ -70,7 +69,9 @@ except ImportError:  # pragma: no cover - app can run without fallback web searc
 # Praxis imports
 from curriculum.skill_graph import SkillGraph
 from db.client import db, get_async_client
-from model_factory import DEFAULT_BASE_MODEL
+from db.tools_bridge import LearnerContext
+from learner_auth import require_learner, require_learner_owner
+from model_factory import DEFAULT_BASE_MODEL, init_praxis_chat_model
 from orchestration.ikigai_engine import IkigaiEngine
 from orchestration.session_manager import Session, SessionManager, SessionPhase
 from praxis_app import build_praxis_supervisor
@@ -356,7 +357,7 @@ supervisor_graph = build_praxis_supervisor(
     name=ORCHESTRATOR_AGENT_NAME,
     learning_name=LEARNING_AGENT_NAME,
     routing_model=ROUTING_MODEL,
-    learning_model=ORCHESTRATOR_MODEL,
+    learning_model=init_praxis_chat_model(ORCHESTRATOR_MODEL),
     career_model=REPLY_MODEL,
     assessment_team=assessment_team,
     coaching_team=coaching_team,
@@ -405,15 +406,35 @@ async def validate_runtime_configuration() -> None:
     _validate_required_env()
 
 
-add_langgraph_fastapi_endpoint(
-    app=app,
-    agent=SafeLangGraphAGUIAgent(
+@app.post("/api")
+async def agent_endpoint(
+    input_data: RunAgentInput,
+    request: Request,
+    learner_id: str = Depends(require_learner),
+):
+    prefix = hashlib.sha256(learner_id.encode()).hexdigest() + ":"
+    thread_id = input_data.thread_id
+    if not thread_id.startswith(prefix):
+        thread_id = prefix + thread_id
+    scoped_input = input_data.model_copy(update={"thread_id": thread_id})
+    agent = SafeLangGraphAGUIAgent(
         name=PUBLIC_AGENT_NAME,
         description="Praxis unified supervisor for learning, career, and resources.",
         graph=supervisor_graph,
-    ),
-    path="/api",
-)
+        learner_context=LearnerContext(learner_id=learner_id, session_id=thread_id),
+    )
+    encoder = EventEncoder(accept=request.headers.get("accept"))
+
+    async def event_generator():
+        async for event in agent.run(scoped_input):
+            yield encoder.encode(event)
+
+    return StreamingResponse(event_generator(), media_type=encoder.get_content_type())
+
+
+@app.get("/api/health")
+def agent_health():
+    return {"status": "ok", "agent": {"name": PUBLIC_AGENT_NAME}}
 
 
 # -----------------------------------------------------------------------------
@@ -466,7 +487,8 @@ _engine = IkigaiEngine()
 
 
 @ikigai_router.get("/{learner_id}")
-async def get_ikigai_state(learner_id: str):
+async def get_ikigai_state(learner_id: str, authenticated_id: str = Depends(require_learner)):
+    require_learner_owner(learner_id, authenticated_id)
     state = await _engine.compute(learner_id)
     return state.to_dict()
 
@@ -678,7 +700,10 @@ async def research_skill(
 # -----------------------------------------------------------------------------
 
 @app.get("/api/learner/me")
-async def get_learner_profile_summary(learner_id: str):
+async def get_learner_profile_summary(
+    learner_id: str, authenticated_id: str = Depends(require_learner)
+):
+    require_learner_owner(learner_id, authenticated_id)
     client = await get_async_client()
     profile_res, gamification_res, competency_res = await asyncio.gather(
         client.table("learner_profiles")
@@ -736,7 +761,10 @@ class LearnerBootstrapRequest(BaseModel):
 
 
 @app.post("/api/learner/bootstrap")
-async def bootstrap_learner(req: LearnerBootstrapRequest):
+async def bootstrap_learner(
+    req: LearnerBootstrapRequest, authenticated_id: str = Depends(require_learner)
+):
+    require_learner_owner(req.learner_id, authenticated_id)
     from datetime import datetime, timezone as tz
 
     client = await get_async_client()
@@ -826,7 +854,10 @@ def _session_summary_payload(summary: dict[str, Any], profile: dict[str, Any]) -
 
 
 @app.post("/api/session/start")
-async def start_session_endpoint(req: SessionStartRequest):
+async def start_session_endpoint(
+    req: SessionStartRequest, authenticated_id: str = Depends(require_learner)
+):
+    require_learner_owner(req.learner_id, authenticated_id)
     session = await session_manager.start_session(
         learner_id=req.learner_id,
         session_id=req.session_id,
@@ -835,7 +866,10 @@ async def start_session_endpoint(req: SessionStartRequest):
 
 
 @app.post("/api/session/wrap-up")
-async def wrap_up_session_endpoint(req: SessionWrapUpRequest):
+async def wrap_up_session_endpoint(
+    req: SessionWrapUpRequest, authenticated_id: str = Depends(require_learner)
+):
+    require_learner_owner(req.learner_id, authenticated_id)
     session = session_manager.get_active_session(
         learner_id=req.learner_id,
         session_id=req.session_id,
@@ -844,7 +878,7 @@ async def wrap_up_session_endpoint(req: SessionWrapUpRequest):
         raise HTTPException(status_code=404, detail="No active session found")
 
     summary = await session_manager.wrap_up(session)
-    profile = await get_learner_profile_summary(req.learner_id)
+    profile = await get_learner_profile_summary(req.learner_id, authenticated_id)
     return _session_summary_payload(summary, profile)
 
 
@@ -855,7 +889,10 @@ class ResumeSaveRequest(BaseModel):
 
 
 @app.post("/api/resume/save")
-async def save_resume(req: ResumeSaveRequest):
+async def save_resume(
+    req: ResumeSaveRequest, authenticated_id: str = Depends(require_learner)
+):
+    require_learner_owner(req.learner_id, authenticated_id)
     from datetime import datetime, timezone as tz
 
     client = await get_async_client()

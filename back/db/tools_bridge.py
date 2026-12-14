@@ -275,10 +275,9 @@ async def save_validated_content(
     cacheable: bool = True,
     runtime: ToolRuntime[LearnerContext] = None,
 ) -> str:
-    """Save a validated generated item to the content cache.
+    """Do not promote items based on model-supplied validation claims.
 
-    Called by the content pipeline AFTER cross-provider validation passes.
-    Items saved here can be reused for other learners with matching criteria.
+    The trusted content pipeline performs validation and caching itself.
 
     Args:
         item_id: Unique identifier for this generated item
@@ -303,36 +302,9 @@ async def save_validated_content(
         passage_text: Reading passage if applicable
         cacheable: Whether this item can be reused for other learners
     """
-    row = {
-        "item_id": item_id,
-        "skill_id": skill_id,
-        "chain_step": chain_step,
-        "item_role": item_role,
-        "question_text": question_text,
-        "choices": choices,
-        "correct_answer": correct_answer,
-        "correct_rationale": correct_rationale,
-        "theme_applied": theme_applied,
-        "freeform_interest": freeform_interest,
-        "modality_id": modality_id,
-        "validation_score": validation_score,
-        "difficulty_b": difficulty_b,
-        "discrimination_a": discrimination_a,
-        "generator_model": generator_model,
-        "validator_model": validator_model,
-        "seed_id": seed_id,
-        "employment_context": employment_context,
-        "distractor_rationales": distractor_rationales or {},
-        "passage_text": passage_text,
-        "cacheable": cacheable,
-        "status": "validated",
-        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-    }
-
-    result = await asyncio.to_thread(db.write_generated_item, row)
-    if result:
-        return f"Saved validated item {item_id} (score={validation_score:.2f})"
-    return f"FAILED to save item {item_id}"
+    raise RuntimeError(
+        "Model-supplied validation claims cannot promote content; use the trusted content pipeline"
+    )
 
 
 @tool
@@ -912,7 +884,6 @@ CURRICULUM_TOOLS = [
     fetch_seed_content,
     fetch_seeds_for_session,
     check_content_cache,
-    save_validated_content,
     fetch_skill_chain,
     fetch_all_chains_for_subject,
     fetch_learning_style_guidance,

@@ -19,9 +19,20 @@ from ag_ui_langgraph.utils import (
 )
 from copilotkit.langgraph_agui_agent import LangGraphAGUIAgent
 
+from db.tools_bridge import LearnerContext
+
 
 class SafeLangGraphAGUIAgent(LangGraphAGUIAgent):
     """LangGraph AGUI agent that skips regenerate when history is missing."""
+
+    def __init__(self, *, learner_context: LearnerContext, **kwargs: Any):
+        super().__init__(**kwargs)
+        self.learner_context = learner_context
+
+    def get_stream_kwargs(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        stream_kwargs = super().get_stream_kwargs(*args, **kwargs)
+        stream_kwargs["context"] = self.learner_context
+        return stream_kwargs
 
     async def prepare_stream(self, input, agent_state, config):
         state_input = input.state or {}

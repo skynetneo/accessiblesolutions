@@ -301,6 +301,7 @@ def build_learning_agent(
             ],
         ),
         system_prompt=LEARNING_SYSTEM_PROMPT,
+        context_schema=LearnerContext,
         checkpointer=checkpointer,
     )
 

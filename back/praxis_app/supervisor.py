@@ -12,6 +12,7 @@ except ImportError:  # pragma: no cover - compatibility only
 from praxis_app.career import build_career_subagent
 from praxis_app.learning import build_learning_agent, build_learning_subagent
 from praxis_app.resources import build_resources_subagent
+from db.tools_bridge import LearnerContext
 
 
 SUPERVISOR_SYSTEM_PROMPT = """You are Sol.
@@ -97,6 +98,7 @@ def build_praxis_supervisor(
         subagents=cast(Any, [learning_subagent, career_subagent, resources_subagent]),
         middleware=cast(Any, [safe_middleware_factory()]),
         system_prompt=SUPERVISOR_SYSTEM_PROMPT,
+        context_schema=LearnerContext,
         checkpointer=checkpointer,
         **kwargs,
     )

@@ -5,6 +5,7 @@ Parses .txt seed files into structured seed items for the item bank.
 
 Seed format (one item per block, separated by blank lines):
 
+    SEED_ID: rla.main_idea.notice.1
     SKILL: rla.reading.main_idea
     STEP: 1
     DIFFICULTY: -0.5
@@ -32,7 +33,8 @@ Seed format (one item per block, separated by blank lines):
     The notice specifically describes a change from paper timesheets to a
     digital clock-in system, making B the correct answer.
 
-The [QUESTION] marker is REQUIRED. It prevents the parser from being
+Each item requires a stable, explicitly authored SEED_ID and a [QUESTION] marker.
+The [QUESTION] marker prevents the parser from being
 fooled by question marks in dialogue passages (e.g., "Where are you going?").
 
 Optional markers: [CHOICES], [ANSWER], [EXPLANATION], [RATIONALE]
@@ -81,7 +83,7 @@ class SeedItem:
 
 # Header key patterns
 _HEADER_RE = re.compile(
-    r"^(SKILL|STEP|DIFFICULTY|SCAFFOLD|SUBJECT|CURRICULUM)\s*:\s*(.+)$",
+    r"^(SEED_ID|SKILL|STEP|DIFFICULTY|SCAFFOLD|SUBJECT|CURRICULUM)\s*:\s*(.+)$",
     re.IGNORECASE,
 )
 
@@ -106,10 +108,9 @@ def parse_seed_file(path: str | Path) -> list[SeedItem]:
 
         item = _parse_block(block)
         if item is None:
-            continue
-
+            raise ValueError(f"{path}: item {i + 1} has no valid question")
         if not item.seed_id:
-            item.seed_id = f"{item.skill_id}:{item.chain_step}:{i}"
+            raise ValueError(f"{path}: item {i + 1} is missing SEED_ID")
 
         items.append(item)
 
@@ -184,6 +185,7 @@ def _parse_block(block: str) -> Optional[SeedItem]:
         choices=choices,
         correct_answer=correct,
         explanation=explanation,
+        seed_id=headers.get("SEED_ID", ""),
     )
 
 
